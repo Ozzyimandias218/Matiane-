@@ -1,0 +1,68 @@
+{
+  "entities": {
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "A single daily score entry for a player on a specific Georgia-time date (YYYY-MM-DD).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Sanitized player display name (3 to 16 chars: Georgian, Latin, digits, simple punctuation).",
+          "minLength": 3,
+          "maxLength": 16,
+          "pattern": "^[\\u10A0-\\u10FFa-zA-Z0-9 ._\\-'\\u2019]+$"
+        },
+        "score": {
+          "type": "integer",
+          "description": "Verified bounded daily chronicle score (0 to 13000)."
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the player completed all 7 daily questions."
+        }
+      },
+      "required": ["name", "score", "finishedAt"]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Player nickname settings and once-per-day rename tracking bound to Anonymous Auth UID.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Current display name (3 to 16 chars: Georgian, Latin, digits, simple punctuation).",
+          "minLength": 3,
+          "maxLength": 16,
+          "pattern": "^[\\u10A0-\\u10FFa-zA-Z0-9 ._\\-'’]+$"
+        },
+        "renamedDateKey": {
+          "type": "string",
+          "description": "Last Georgia-time date (YYYY-MM-DD) when the player renamed their display name (or initial empty marker).",
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last nickname creation or daily rename."
+        }
+      },
+      "required": ["name", "renamedDateKey", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/leaderboard/{dateKey}/entries/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Daily top players ordered by score descending, then finishedAt ascending."
+    },
+    "/players/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Private-write player nickname and once-per-day rename state keyed by Auth UID."
+    }
+  }
+}
