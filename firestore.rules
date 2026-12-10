@@ -1,0 +1,323 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function georgiaTodayKey() {
+      return string((request.time + duration.value(4, 'h')).year())
+        + '-'
+        + ((request.time + duration.value(4, 'h')).month() < 10
+            ? '0' + string((request.time + duration.value(4, 'h')).month())
+            : string((request.time + duration.value(4, 'h')).month()))
+        + '-'
+        + ((request.time + duration.value(4, 'h')).day() < 10
+            ? '0' + string((request.time + duration.value(4, 'h')).day())
+            : string((request.time + duration.value(4, 'h')).day()));
+    }
+
+    function isTodayGeorgiaDate(dateKey) {
+      return isValidId(dateKey)
+        && dateKey.size() == 10
+        && dateKey == georgiaTodayKey();
+    }
+
+    function isValidDisplayName(name) {
+      return name is string
+        && name.size() >= 3
+        && name.size() <= 16
+        && name.matches('^[\u10A0-\u10FFa-zA-Z0-9 ._\\-\'\u2019]+$');
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll(['name', 'score', 'finishedAt'])
+        && data.keys().hasOnly(['name', 'score', 'finishedAt'])
+        && isValidDisplayName(data.name)
+        && data.score is int
+        && data.score >= 0
+        && data.score <= 13000
+        && data.finishedAt is timestamp;
+    }
+
+    function isValidUnlockedKingList(ids) {
+      return ids is list
+        && ids.size() <= 100
+        && (ids.size() == 0 || (ids[0] is string && ids[0].size() <= 64));
+    }
+
+    function isValidPlayerProfile(data) {
+      return data.keys().hasAll(['name', 'renamedDateKey', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'renamedDateKey', 'updatedAt', 'currentRoomCode', 'unlockedKingIds'])
+        && isValidDisplayName(data.name)
+        && data.renamedDateKey is string
+        && data.renamedDateKey.size() <= 10
+        && data.renamedDateKey.matches('^(\\d{4}-\\d{2}-\\d{2})?$')
+        && (!('currentRoomCode' in data) || (
+          data.currentRoomCode is string
+          && data.currentRoomCode.size() <= 6
+          && data.currentRoomCode.matches('^([A-Z0-9]{6})?$')
+        ))
+        && (!('unlockedKingIds' in data) || isValidUnlockedKingList(data.unlockedKingIds))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendRoom(data) {
+      return data.keys().hasAll(['code', 'ownerId', 'memberCount', 'createdAt'])
+        && data.keys().hasOnly(['code', 'ownerId', 'memberCount', 'createdAt'])
+        && isValidRoomCode(data.code)
+        && isValidId(data.ownerId)
+        && data.memberCount is int
+        && data.memberCount >= 1
+        && data.memberCount <= 50
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRoomMember(data) {
+      return data.keys().hasAll(['name', 'score', 'scoreDateKey', 'finishedAt', 'joinedAt'])
+        && data.keys().hasOnly(['name', 'score', 'scoreDateKey', 'finishedAt', 'joinedAt'])
+        && isValidDisplayName(data.name)
+        && data.score is int
+        && data.score >= 0
+        && data.score <= 13000
+        && data.scoreDateKey is string
+        && data.scoreDateKey.size() <= 10
+        && data.scoreDateKey.matches('^(\\d{4}-\\d{2}-\\d{2})?$')
+        && data.finishedAt is timestamp
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidQuestionStat(data) {
+      return data.keys().hasAll(['attempts', 'correctCount', 'updatedAt'])
+        && data.keys().hasOnly(['attempts', 'correctCount', 'updatedAt'])
+        && data.attempts is int
+        && data.attempts >= 1
+        && data.correctCount is int
+        && data.correctCount >= 0
+        && data.correctCount <= data.attempts
+        && data.updatedAt is timestamp;
+    }
+
+    // Connectivity probe document
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Public World daily leaderboard entries (non-PII: nickname, score, timestamp)
+    match /leaderboard/{dateKey}/entries/{userId} {
+      allow get: if isValidId(dateKey) && isValidId(userId);
+      allow list: if isValidId(dateKey);
+
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && isValidId(userId)
+        && isTodayGeorgiaDate(dateKey)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().finishedAt == request.time;
+
+      allow update: if isSignedIn()
+        && request.auth.uid == userId
+        && isValidId(userId)
+        && isTodayGeorgiaDate(dateKey)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name'])
+        && incoming().score == existing().score
+        && incoming().finishedAt == existing().finishedAt
+        && incoming().name != existing().name
+        && get(/databases/$(database)/documents/players/$(userId)).data.renamedDateKey != georgiaTodayKey()
+        && getAfter(/databases/$(database)/documents/players/$(userId)).data.renamedDateKey == georgiaTodayKey();
+
+      allow delete: if false;
+    }
+
+    // Player nickname profile, once-per-day rename lock, active room, and unlocked monarch cards
+    match /players/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && isValidId(userId)
+        && isValidPlayerProfile(incoming())
+        && incoming().renamedDateKey == ''
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && request.auth.uid == userId
+        && isValidId(userId)
+        && isValidPlayerProfile(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Once-per-day nickname rename
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'renamedDateKey', 'updatedAt'])
+            && existing().renamedDateKey != georgiaTodayKey()
+            && incoming().renamedDateKey == georgiaTodayKey()
+            && incoming().name != existing().name
+          )
+          // Action 2: Join or leave a private Friends room (one room at a time)
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['currentRoomCode', 'updatedAt'])
+          )
+          // Action 3: Monotonic unlocked monarch card collection sync
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['unlockedKingIds', 'updatedAt'])
+            && isValidUnlockedKingList(incoming().unlockedKingIds)
+            && (!('unlockedKingIds' in existing()) || incoming().unlockedKingIds.size() >= existing().unlockedKingIds.size())
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Private Friends leaderboard rooms (max 50 members)
+    match /rooms/{roomCode} {
+      allow get: if isSignedIn() && isValidRoomCode(roomCode);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidRoomCode(roomCode)
+        && isValidFriendRoom(incoming())
+        && incoming().code == roomCode
+        && incoming().ownerId == request.auth.uid
+        && incoming().memberCount == 1
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/rooms/$(roomCode)/members/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/players/$(request.auth.uid)).data.currentRoomCode == roomCode;
+
+      allow update: if isSignedIn()
+        && isValidRoomCode(roomCode)
+        && isValidFriendRoom(incoming())
+        && incoming().code == existing().code
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount'])
+        && (
+          // Join room (+1 member up to 50)
+          (
+            existing().memberCount < 50
+            && incoming().memberCount == existing().memberCount + 1
+            && !exists(/databases/$(database)/documents/rooms/$(roomCode)/members/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/rooms/$(roomCode)/members/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/players/$(request.auth.uid)).data.currentRoomCode == roomCode
+          )
+          // Leave room (-1 member)
+          || (
+            existing().memberCount >= 2
+            && incoming().memberCount == existing().memberCount - 1
+            && exists(/databases/$(database)/documents/rooms/$(roomCode)/members/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/rooms/$(roomCode)/members/$(request.auth.uid))
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && isValidRoomCode(roomCode)
+        && existing().memberCount == 1
+        && exists(/databases/$(database)/documents/rooms/$(roomCode)/members/$(request.auth.uid))
+        && !existsAfter(/databases/$(database)/documents/rooms/$(roomCode)/members/$(request.auth.uid));
+
+      // Room members: only members may read, only row owner may create/update/delete
+      match /members/{userId} {
+        allow get: if isSignedIn()
+          && isValidRoomCode(roomCode)
+          && isValidId(userId)
+          && (
+            request.auth.uid == userId
+            || exists(/databases/$(database)/documents/rooms/$(roomCode)/members/$(request.auth.uid))
+          );
+
+        allow list: if isSignedIn()
+          && isValidRoomCode(roomCode)
+          && exists(/databases/$(database)/documents/rooms/$(roomCode)/members/$(request.auth.uid));
+
+        allow create: if isSignedIn()
+          && request.auth.uid == userId
+          && isValidRoomCode(roomCode)
+          && isValidId(userId)
+          && isValidRoomMember(incoming())
+          && incoming().joinedAt == request.time
+          && incoming().finishedAt == request.time
+          && getAfter(/databases/$(database)/documents/rooms/$(roomCode)).data.memberCount <= 50
+          && getAfter(/databases/$(database)/documents/players/$(userId)).data.currentRoomCode == roomCode;
+
+        allow update: if isSignedIn()
+          && request.auth.uid == userId
+          && isValidRoomCode(roomCode)
+          && isValidId(userId)
+          && isValidRoomMember(incoming())
+          && exists(/databases/$(database)/documents/rooms/$(roomCode)/members/$(userId))
+          && incoming().joinedAt == existing().joinedAt
+          && (
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'score', 'scoreDateKey', 'finishedAt'])
+              && isTodayGeorgiaDate(incoming().scoreDateKey)
+              && incoming().finishedAt == request.time
+            )
+            || (
+              incoming().diff(existing()).affectedKeys().hasOnly(['name'])
+              && incoming().score == existing().score
+              && incoming().scoreDateKey == existing().scoreDateKey
+              && incoming().finishedAt == existing().finishedAt
+              && incoming().name != existing().name
+              && get(/databases/$(database)/documents/players/$(userId)).data.renamedDateKey != georgiaTodayKey()
+              && getAfter(/databases/$(database)/documents/players/$(userId)).data.renamedDateKey == georgiaTodayKey()
+            )
+          );
+
+        allow delete: if isSignedIn()
+          && request.auth.uid == userId
+          && isValidRoomCode(roomCode)
+          && isValidId(userId)
+          && getAfter(/databases/$(database)/documents/players/$(userId)).data.currentRoomCode == '';
+      }
+    }
+
+    // Daily per-question answer stats for rarity percentage (incremented via transaction)
+    match /questionStats/{dateKey}/questions/{questionId} {
+      allow get: if isTodayGeorgiaDate(dateKey) && isValidId(questionId);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isTodayGeorgiaDate(dateKey)
+        && isValidId(questionId)
+        && isValidQuestionStat(incoming())
+        && incoming().attempts == 1
+        && (incoming().correctCount == 0 || incoming().correctCount == 1)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isTodayGeorgiaDate(dateKey)
+        && isValidId(questionId)
+        && isValidQuestionStat(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['attempts', 'correctCount', 'updatedAt'])
+        && incoming().attempts == existing().attempts + 1
+        && (incoming().correctCount == existing().correctCount || incoming().correctCount == existing().correctCount + 1)
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+  }
+}

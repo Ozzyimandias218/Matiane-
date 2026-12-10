@@ -2,5 +2,7 @@
   "name": "მატიანე / Chronicle",
   "description": "A daily Georgian history game from Pharnavaz I to modern Georgia.",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

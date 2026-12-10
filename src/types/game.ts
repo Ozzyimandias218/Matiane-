@@ -142,11 +142,66 @@ export interface DailyRecord {
   completedAt: string;
 }
 
+export interface ArchiveRecordSummary {
+  dateKey: string;
+  totalScore: number;
+  correctCount: number;
+  completedAt: string;
+}
+
 export interface StoredState {
   language: Language;
   muted: boolean;
+  musicVolume: number;
+  sfxVolume: number;
   dailyStreak: number;
   lastCompletedDateKey: string | null;
   bestScore: number;
   todayRecord: DailyRecord | null;
+  archiveRecords: Record<string, ArchiveRecordSummary>;
+  unlockedKingIds: string[];
+  currentRoomCode: string;
+}
+
+export interface CommonsLandmarkPhoto {
+  thumbUrl: string;
+  filePageUrl: string;
+  author: string;
+  licenseName: string;
+  title: string;
+}
+
+export type MonarchHeadgear =
+  | 'byzantine_crown'
+  | 'diadem'
+  | 'wolf_helmet'
+  | 'royal_veil'
+  | 'fresco_halo'
+  | 'chokha_crown';
+
+export type MonarchBeardStyle = 'full' | 'short' | 'mustache' | 'none';
+
+export interface MonarchPortraitTraits {
+  headgear: MonarchHeadgear;
+  beard: MonarchBeardStyle;
+  isFemale: boolean;
+  robePrimary: string;
+  robeAccent: string;
+}
+
+export interface MonarchGroundingSource {
+  title: string;
+  url: string;
+}
+
+export interface MonarchPortraitServerResult {
+  monarchId: string;
+  photoDataUrl: string | null;
+  sourceKind: 'wikipedia+google' | 'wikipedia' | 'commons' | 'historical-pixel';
+  wikipediaUrl: string;
+  commonsFilePageUrl?: string;
+  author?: string;
+  licenseName?: string;
+  googleSources: MonarchGroundingSource[];
+  traits: MonarchPortraitTraits;
 }

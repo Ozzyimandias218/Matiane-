@@ -4,10 +4,12 @@ import { MONARCHS } from '../data/monarchs';
 import {
   DAILY_QUESTION_COUNT,
   formatCountdown,
+  getArchiveDateKeys,
   getCycleSchedule,
   getDailyQuestions,
   getGeorgiaDateInfo,
   getPreviousGeorgiaDateKey,
+  LAUNCH_DATE_KEY,
 } from './daily';
 import {
   buildEmojiGrid,
@@ -16,6 +18,9 @@ import {
   evaluateYearAnswer,
   getComboMultiplier,
 } from './scoring';
+import { isReusableCommonsLicense } from '../utils/commonsMedia';
+import { deriveBaselineTraits } from '../utils/portraitTraitsFallback';
+import { GEORGIA_LANDMARK_PINS, GEORGIA_REGIONS } from '../data/georgiaMapData';
 import { QuestionResult } from '../types/game';
 
 test('monarch pool has >= 40 unique Georgian monarchs including core rulers', () => {
@@ -86,14 +91,12 @@ test('daily questions satisfy chronology, >=3 centuries, pre-1000 and post-1400 
     const qsA = getDailyQuestions(info.dateKey);
     const qsB = getDailyQuestions(info.dateKey);
 
-    // Deterministic for same Georgia date
     assert.deepEqual(
       qsA.map((q) => q.id),
       qsB.map((q) => q.id)
     );
     assert.equal(qsA.length, 7);
 
-    // Chronological order
     for (let i = 1; i < qsA.length; i++) {
       assert.ok(
         qsA[i].monarch.startYear >= qsA[i - 1].monarch.startYear,
@@ -101,13 +104,11 @@ test('daily questions satisfy chronology, >=3 centuries, pre-1000 and post-1400 
       );
     }
 
-    // Pre-1000, Post-1400, >= 3 centuries span
     assert.ok(qsA.some((q) => q.monarch.isPre1000), `Missing pre-1000 on ${info.dateKey}`);
     assert.ok(qsA.some((q) => q.monarch.isPost1400), `Missing post-1400 on ${info.dateKey}`);
     const span = qsA[qsA.length - 1].monarch.startYear - qsA[0].monarch.startYear;
     assert.ok(span >= 300, `Span ${span} < 300 years on ${info.dateKey}`);
 
-    // Valid options / year bounds
     for (const q of qsA) {
       assert.ok(q.wikipediaEnUrl.startsWith('https://en.wikipedia.org/wiki/'));
       assert.ok(q.wikipediaKaUrl.startsWith('https://ka.wikipedia.org/wiki/'));
@@ -121,7 +122,7 @@ test('daily questions satisfy chronology, >=3 centuries, pre-1000 and post-1400 
   }
 });
 
-test('scoring awards speed + year proximity + combo and builds emoji grid', () => {
+test('scoring awards speed + year proximity + combo and builds 7-square share text', () => {
   assert.equal(getComboMultiplier(1), 1.0);
   assert.equal(getComboMultiplier(3), 1.4);
   assert.equal(getComboMultiplier(6), 2.0);
@@ -166,7 +167,7 @@ test('scoring awards speed + year proximity + combo and builds emoji grid', () =
     { isPerfect: false, isCorrect: true },
     { isPerfect: false, isCorrect: false },
   ] as unknown as QuestionResult[];
-  assert.equal(buildEmojiGrid(fakeResults), '🟨🟩🟥');
+  assert.equal(buildEmojiGrid(fakeResults), '🟩🟩🟥');
   const share = buildShareText({
     dateKey: '2026-05-01',
     totalScore: 5400,
@@ -174,7 +175,60 @@ test('scoring awards speed + year proximity + combo and builds emoji grid', () =
     streak: 3,
     results: fakeResults,
     language: 'en',
+    shareUrl: 'https://sakartvelo.example.com',
   });
-  assert.ok(share.includes('Sakartvelo Time-Travel'));
-  assert.ok(share.includes('🟨🟩🟥'));
+  assert.ok(share.includes('Chronicle'));
+  assert.ok(share.includes('🟩🟩🟥'));
+  assert.ok(share.includes('https://sakartvelo.example.com'));
 });
+
+test('archive date generator spans LAUNCH_DATE_KEY through todayDateKey', () => {
+  const days = getArchiveDateKeys('2026-12-05');
+  assert.deepEqual(days, ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05']);
+  assert.deepEqual(getArchiveDateKeys(LAUNCH_DATE_KEY), [LAUNCH_DATE_KEY]);
+  assert.deepEqual(getArchiveDateKeys('2026-11-30'), []);
+});
+
+test('Commons license allowlist accepts reusable CC/PD licenses and rejects restricted assets', () => {
+  assert.equal(isReusableCommonsLicense('CC BY-SA 4.0'), true);
+  assert.equal(isReusableCommonsLicense('CC0'), true);
+  assert.equal(isReusableCommonsLicense('Public domain'), true);
+  assert.equal(isReusableCommonsLicense('Fair use'), false);
+  assert.equal(isReusableCommonsLicense('CC BY-NC 4.0'), false);
+  assert.equal(isReusableCommonsLicense('All rights reserved'), false);
+  assert.equal(isReusableCommonsLicense(''), false);
+});
+
+test('Georgia map covers all 30 unique monarch landmarks and includes Abkhazia & Tskhinvali Region', () => {
+  const pinTitles = new Set(GEORGIA_LANDMARK_PINS.map((p) => p.wikiEnTitle));
+  for (const m of MONARCHS) {
+    assert.ok(
+      pinTitles.has(m.landmark.wikiEnTitle),
+      `Missing Georgia map pin for landmark ${m.landmark.wikiEnTitle} (${m.id})`
+    );
+  }
+  const regionIds = new Set(GEORGIA_REGIONS.map((r) => r.id));
+  assert.ok(regionIds.has('abkhazia'), 'Map must include Abkhazia');
+  assert.ok(regionIds.has('tskhinvali_region'), 'Map must include Tskhinvali Region');
+});
+
+test('deriveBaselineTraits classifies iconic Georgian monarchs accurately', () => {
+  const byId = new Map(MONARCHS.map((m) => [m.id, m]));
+  const vakhtang = deriveBaselineTraits(byId.get('vakhtang_i')!);
+  assert.equal(vakhtang.headgear, 'wolf_helmet');
+  assert.equal(vakhtang.isFemale, false);
+
+  const tamar = deriveBaselineTraits(byId.get('queen_tamar')!);
+  assert.equal(tamar.headgear, 'royal_veil');
+  assert.equal(tamar.isFemale, true);
+  assert.equal(tamar.beard, 'none');
+
+  const pharnavaz = deriveBaselineTraits(byId.get('pharnavaz_i')!);
+  assert.equal(pharnavaz.headgear, 'diadem');
+
+  const erekle = deriveBaselineTraits(byId.get('erekle_ii')!);
+  assert.equal(erekle.headgear, 'chokha_crown');
+  assert.equal(erekle.beard, 'mustache');
+});
+
+

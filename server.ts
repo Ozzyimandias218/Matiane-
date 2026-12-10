@@ -3,47 +3,12 @@ import express from 'express';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getDailyChronicleQuote, getGeorgiaDateInfo } from './src/game/daily.ts';
+import { resolveKingPortraitSource } from './server/kingPortraitService.ts';
 import { synthesizeGeorgianQuote } from './server/omnivoiceAdapter.ts';
+import { validateTtsParams } from './server/ttsRequest.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = '0.0.0.0';
-const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
-const GEORGIAN_CHAR_RE = /[\u10A0-\u10FF]/;
-
-function validateTtsParams(rawText: unknown, rawDateKey: unknown): {
-  ok: true;
-  text: string;
-  dateKey: string;
-} | {
-  ok: false;
-  error: string;
-} {
-  const georgiaNow = getGeorgiaDateInfo();
-  const dateKey =
-    typeof rawDateKey === 'string' && DATE_KEY_RE.test(rawDateKey.trim())
-      ? rawDateKey.trim()
-      : georgiaNow.dateKey;
-
-  if (!rawText || (typeof rawText === 'string' && rawText.trim() === 'daily')) {
-    const dailyQuote = getDailyChronicleQuote(dateKey);
-    return { ok: true, text: dailyQuote.quote.ka, dateKey };
-  }
-
-  if (typeof rawText !== 'string') {
-    return { ok: false, error: 'Missing text parameter' };
-  }
-
-  const trimmed = rawText.trim();
-  if (trimmed.length === 0 || trimmed.length > 480) {
-    return { ok: false, error: 'Text length out of bounds (1-480 chars)' };
-  }
-
-  if (!GEORGIAN_CHAR_RE.test(trimmed)) {
-    return { ok: false, error: 'Text must contain Georgian characters' };
-  }
-
-  return { ok: true, text: trimmed, dateKey };
-}
 
 async function prewarmDailyQuote(dateKey: string): Promise<void> {
   if (!process.env.HF_TOKEN) return;
@@ -125,6 +90,26 @@ async function startServer(): Promise<void> {
     await handleTtsRequest(req.body?.text, req.body?.dateKey, res);
   });
 
+  app.get('/api/king-portrait', async (req, res) => {
+    const rawId = typeof req.query.id === 'string' ? req.query.id : '';
+    if (!rawId || !/^[a-z0-9_]{2,48}$/i.test(rawId)) {
+      res.status(400).json({ error: 'Invalid monarch id' });
+      return;
+    }
+
+    try {
+      const result = await resolveKingPortraitSource(rawId);
+      if (!result) {
+        res.status(404).json({ error: 'Monarch not found' });
+        return;
+      }
+      res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=3600');
+      res.status(200).json(result);
+    } catch {
+      res.status(500).json({ error: 'Failed to resolve monarch portrait source' });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -146,7 +131,7 @@ async function startServer(): Promise<void> {
   }
 
   app.listen(PORT, HOST, () => {
-    console.log(`Sakartvelo Time-Travel listening on http://${HOST}:${PORT}`);
+    console.log(`Chronicle (მატიანე) listening on http://${HOST}:${PORT}`);
     const nowInfo = getGeorgiaDateInfo();
     void prewarmDailyQuote(nowInfo.dateKey);
     scheduleGeorgiaMidnightJob();

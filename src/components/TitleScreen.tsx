@@ -4,9 +4,17 @@ import { MONARCHS } from '../data/monarchs';
 import { formatCountdown, getDailyChronicleQuote } from '../game/daily';
 import { useReducedMotion, useSpringValue } from '../game/springs';
 import { Language } from '../types/game';
+import { soundFx } from '../utils/sound';
+import { AudioControls } from './AudioControls';
 import { BolnisiEmblem, TravelerSprite } from './PixelArt';
-import { PixelCoin, PixelCrown, PixelFlame, PixelSpeaker } from './PixelIcons';
-import { PixelTooltip } from './PixelTooltip';
+import {
+  PixelCalendar,
+  PixelCards,
+  PixelCoin,
+  PixelCrown,
+  PixelFlame,
+  PixelMap,
+} from './PixelIcons';
 import { ScenicBackdrop } from './ScenicBackdrop';
 import { VoiceQuotePlayer } from './VoiceQuotePlayer';
 
@@ -14,15 +22,24 @@ interface TitleScreenProps {
   language: Language;
   onToggleLanguage: (lang: Language) => void;
   muted: boolean;
+  musicVolume: number;
+  sfxVolume: number;
   onToggleMute: () => void;
+  onChangeMusicVolume: (vol: number) => void;
+  onChangeSfxVolume: (vol: number) => void;
+  onUnlockAudio: () => void;
   dateKey: string;
   msUntilReset: number;
   dailyStreak: number;
   bestScore: number;
   hasCompletedToday: boolean;
+  unlockedKingsCount: number;
   onStartDaily: () => void;
   onViewTodayResult: () => void;
   onStartPractice: () => void;
+  onOpenArchive: () => void;
+  onOpenKingCards: () => void;
+  onOpenGeorgiaMap: () => void;
 }
 
 const TITLE_LANDMARK =
@@ -32,15 +49,24 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   language,
   onToggleLanguage,
   muted,
+  musicVolume,
+  sfxVolume,
   onToggleMute,
+  onChangeMusicVolume,
+  onChangeSfxVolume,
+  onUnlockAudio,
   dateKey,
   msUntilReset,
   dailyStreak,
   bestScore,
   hasCompletedToday,
+  unlockedKingsCount,
   onStartDaily,
   onViewTodayResult,
   onStartPractice,
+  onOpenArchive,
+  onOpenKingCards,
+  onOpenGeorgiaMap,
 }) => {
   const ui = getUi(language);
   const reduced = useReducedMotion();
@@ -49,6 +75,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   useEffect(() => {
     setEntered(true);
+    soundFx.setScene('title');
   }, []);
 
   const entranceSpring = useSpringValue(entered ? 1 : 0, 0);
@@ -65,7 +92,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       />
 
       {/* Unboxed top corner HUD over soft sky gradient */}
-      <header className="relative z-10 hud-top-scrim w-full px-4 sm:px-7 pt-3 pb-5 flex items-center justify-between gap-4">
+      <header className="relative z-40 hud-top-scrim w-full px-4 sm:px-7 pt-3 pb-5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2 text-xs sm:text-sm text-[#efe3c8] font-mono-num drop-shadow-[0_2px_0_#0c0916]">
           <PixelCrown className="w-4 h-4 shrink-0" state="lit" />
           <span>{dateKey}</span>
@@ -73,11 +100,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <span className="text-[#f0be52]">UTC+4</span>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3">
           <div className="flex items-center gap-2" role="group" aria-label="Language">
             <button
               type="button"
-              onClick={() => onToggleLanguage('ka')}
+              onClick={() => {
+                onUnlockAudio();
+                soundFx.playPress();
+                onToggleLanguage('ka');
+              }}
               className={`px-1.5 py-1 text-xs font-bold whitespace-nowrap cursor-pointer min-h-[36px] drop-shadow-[0_2px_0_#0c0916] transition-transform active:scale-[0.97] ${
                 language === 'ka'
                   ? 'text-[#f0be52] border-b-2 border-[#f0be52]'
@@ -88,7 +119,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onToggleLanguage('en')}
+              onClick={() => {
+                onUnlockAudio();
+                soundFx.playPress();
+                onToggleLanguage('en');
+              }}
               className={`px-1.5 py-1 text-xs font-bold font-pixel whitespace-nowrap cursor-pointer min-h-[36px] drop-shadow-[0_2px_0_#0c0916] transition-transform active:scale-[0.97] ${
                 language === 'en'
                   ? 'text-[#f0be52] border-b-2 border-[#f0be52]'
@@ -99,16 +134,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </button>
           </div>
 
-          <PixelTooltip content={muted ? ui.soundOff : ui.soundOn}>
-            <button
-              type="button"
-              onClick={onToggleMute}
-              aria-label={muted ? ui.soundOff : ui.soundOn}
-              className="p-2 text-[#f8f1e2] hover:text-[#f0be52] min-w-[40px] min-h-[40px] flex items-center justify-center cursor-pointer transition-transform active:scale-[0.97]"
-            >
-              <PixelSpeaker className="w-5 h-5" muted={muted} />
-            </button>
-          </PixelTooltip>
+          <AudioControls
+            language={language}
+            muted={muted}
+            musicVolume={musicVolume}
+            sfxVolume={sfxVolume}
+            onToggleMute={onToggleMute}
+            onChangeMusicVolume={onChangeMusicVolume}
+            onChangeSfxVolume={onChangeSfxVolume}
+            onUnlockAudio={onUnlockAudio}
+          />
         </div>
       </header>
 
@@ -182,14 +217,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <button
                   type="button"
                   data-start="true"
-                  onClick={onViewTodayResult}
+                  onClick={() => {
+                    onUnlockAudio();
+                    onViewTodayResult();
+                  }}
                   className="px-btn bg-[#8c1d32] text-[#f8f1e2] font-extrabold px-6 py-3.5 text-sm sm:text-base cursor-pointer whitespace-nowrap min-h-[48px] flex-1 sm:flex-initial"
                 >
                   {ui.viewTodayResult}
                 </button>
                 <button
                   type="button"
-                  onClick={onStartPractice}
+                  onClick={() => {
+                    onUnlockAudio();
+                    onStartPractice();
+                  }}
                   className="px-btn bg-[#261e40] text-[#f8f1e2] font-semibold px-5 py-3.5 text-sm sm:text-base cursor-pointer whitespace-nowrap min-h-[48px]"
                 >
                   {ui.practiceMode}
@@ -200,20 +241,71 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <button
                   type="button"
                   data-start="true"
-                  onClick={onStartDaily}
+                  onClick={() => {
+                    onUnlockAudio();
+                    onStartDaily();
+                  }}
                   className="px-btn bg-[#8c1d32] text-[#f8f1e2] font-extrabold px-7 py-3.5 text-base cursor-pointer whitespace-nowrap min-h-[48px] flex-1 sm:flex-initial"
                 >
                   {ui.startDaily}
                 </button>
                 <button
                   type="button"
-                  onClick={onStartPractice}
+                  onClick={() => {
+                    onUnlockAudio();
+                    onStartPractice();
+                  }}
                   className="px-btn bg-[#261e40] text-[#f8f1e2] font-semibold px-5 py-3.5 text-sm cursor-pointer whitespace-nowrap min-h-[48px]"
                 >
                   {ui.practiceMode}
                 </button>
               </>
             )}
+          </div>
+
+          {/* Archive, King Cards Collection, & Map of Georgia */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="open-archive-btn"
+              onClick={() => {
+                onUnlockAudio();
+                soundFx.playPress();
+                onOpenArchive();
+              }}
+              className="px-btn bg-[#261e40] text-[#efe3c8] font-bold px-3.5 py-2 text-xs min-h-[38px] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <PixelCalendar className="w-4 h-4 shrink-0" />
+              <span>{ui.archiveBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="open-king-cards-btn"
+              onClick={() => {
+                onUnlockAudio();
+                soundFx.playPress();
+                onOpenKingCards();
+              }}
+              className="px-btn bg-[#261e40] text-[#efe3c8] font-bold px-3.5 py-2 text-xs min-h-[38px] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <PixelCards className="w-4 h-4 shrink-0" />
+              <span>{ui.kingCardsBtn(unlockedKingsCount, MONARCHS.length)}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="open-georgia-map-btn"
+              onClick={() => {
+                onUnlockAudio();
+                soundFx.playPress();
+                onOpenGeorgiaMap();
+              }}
+              className="px-btn bg-[#261e40] text-[#efe3c8] font-bold px-3.5 py-2 text-xs min-h-[38px] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <PixelMap className="w-4 h-4 shrink-0" />
+              <span>{ui.mapBtn}</span>
+            </button>
           </div>
 
           {/* World-inked chronicle metrics separated by stepped vellum divider */}

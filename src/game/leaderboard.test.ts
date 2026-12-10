@@ -6,7 +6,12 @@ import {
   clampDailyScore,
   containsProfanity,
   detectFlashingRowIds,
+  extractRoomCodeFromSearch,
+  formatQuestionRarity,
+  generateRoomCode,
+  isValidRoomCode,
   MAX_DAILY_SCORE,
+  normalizeRoomCode,
   sortLeaderboardEntries,
   validateDisplayName,
 } from './leaderboard.ts';
@@ -94,3 +99,18 @@ test('rename daily cooldown and score clamping respect boundaries', () => {
   assert.equal(clampDailyScore(MAX_DAILY_SCORE + 500), MAX_DAILY_SCORE);
   assert.equal(clampDailyScore(7840.6), 7841);
 });
+
+test('friends room code normalization, invite extraction, and 20-attempt rarity threshold', () => {
+  const generated = generateRoomCode();
+  assert.equal(isValidRoomCode(generated), true);
+  assert.equal(normalizeRoomCode('ab-c 1234'), 'ABC123');
+  assert.equal(extractRoomCodeFromSearch('?room=tamar7'), 'TAMAR7');
+  assert.equal(extractRoomCodeFromSearch('?room=abc'), null);
+
+  assert.equal(formatQuestionRarity(null).visible, false);
+  assert.equal(formatQuestionRarity({ attempts: 19, correctCount: 15 }).visible, false);
+  const ready = formatQuestionRarity({ attempts: 20, correctCount: 13 });
+  assert.equal(ready.visible, true);
+  assert.equal(ready.percentCorrect, 65);
+});
+

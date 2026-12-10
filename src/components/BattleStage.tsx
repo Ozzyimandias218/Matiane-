@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getUi } from '../data/i18n';
+import { formatQuestionRarity } from '../game/leaderboard';
 import {
   evaluateMcqAnswer,
   evaluateYearAnswer,
@@ -15,11 +16,16 @@ import {
 import { getQuestionArtifactKind } from '../game/world';
 import {
   CachedMonarchWiki,
+  CommonsLandmarkPhoto,
   GeneratedQuestion,
   Language,
   QuestionResult,
 } from '../types/game';
+import { fetchLandmarkPhotoFromCommons } from '../utils/commonsMedia';
+import { recordAndFetchQuestionRarity } from '../utils/leaderboardSync';
 import { soundFx } from '../utils/sound';
+import { AudioControls } from './AudioControls';
+import { LandmarkPreview } from './LandmarkPreview';
 import {
   PixelArrowLeft,
   PixelCandleTimer,
@@ -31,7 +37,6 @@ import {
   PixelMinus,
   PixelPlus,
   PixelShield,
-  PixelSpeaker,
 } from './PixelIcons';
 import { PixelTooltip } from './PixelTooltip';
 import { VoiceQuotePlayer } from './VoiceQuotePlayer';
@@ -42,10 +47,17 @@ interface BattleStageProps {
   items: GeneratedQuestion[];
   wikiCache: Record<string, CachedMonarchWiki>;
   isPractice: boolean;
+  isArchive?: boolean;
   language: Language;
   onToggleLanguage: (lang: Language) => void;
   muted: boolean;
+  musicVolume: number;
+  sfxVolume: number;
   onToggleMute: () => void;
+  onChangeMusicVolume: (vol: number) => void;
+  onChangeSfxVolume: (vol: number) => void;
+  onUnlockAudio: () => void;
+  onEncounterMonarch: (monarchId: string) => void;
   onExitToTitle: () => void;
   onCompleteRun: (results: QuestionResult[], totalScore: number, maxCombo: number) => void;
 }
@@ -55,10 +67,17 @@ export const BattleStage: React.FC<BattleStageProps> = ({
   items,
   wikiCache,
   isPractice,
+  isArchive = false,
   language,
   onToggleLanguage,
   muted,
+  musicVolume,
+  sfxVolume,
   onToggleMute,
+  onChangeMusicVolume,
+  onChangeSfxVolume,
+  onUnlockAudio,
+  onEncounterMonarch,
   onExitToTitle,
   onCompleteRun,
 }) => {
@@ -79,6 +98,13 @@ export const BattleStage: React.FC<BattleStageProps> = ({
   const [guessedYear, setGuessedYear] = useState<number>(1200);
   const [combatAnim, setCombatAnim] = useState<'idle' | 'hero_win' | 'enemy_hit'>('idle');
 
+  // Post-answer landmark Wikimedia Commons photo + daily rarity stat
+  const [commonsPhoto, setCommonsPhoto] = useState<CommonsLandmarkPhoto | null>(null);
+  const [photoErrored, setPhotoErrored] = useState(false);
+  const [rarityStat, setRarityStat] = useState<{ attempts: number; correctCount: number } | null>(
+    null
+  );
+
   // Continuous world camera transition state
   const [isTraveling, setIsTraveling] = useState(false);
   const [travelMode, setTravelMode] = useState<'horse' | 'walk'>('horse');
@@ -90,7 +116,7 @@ export const BattleStage: React.FC<BattleStageProps> = ({
   const [skipSignal, setSkipSignal] = useState(0);
   const [parallaxMouseX, setParallaxMouseX] = useState(0);
 
-  // Spring-driven UI states: panel entrance, arrival caption slide-up, wrong-answer shake
+  // Spring-driven UI states
   const [panelVisible, setPanelVisible] = useState(false);
   const [captionArrived, setCaptionArrived] = useState(true);
   const [shakeX, setShakeX] = useState(0);
@@ -112,11 +138,15 @@ export const BattleStage: React.FC<BattleStageProps> = ({
       ? cachedWiki?.ka?.url ?? question.wikipediaKaUrl
       : cachedWiki?.en?.url ?? question.wikipediaEnUrl;
 
-  // Rolling score counter & 7-stop progress marker driven by VelocitySpring
   const displayedScore = useRollingScore(runningScore);
   const progressSpring = useSpringValue(currentIndex, 0);
   const panelSpring = useSpringValue(panelVisible && !isTraveling ? 1 : 0, 0);
   const captionSpring = useSpringValue(captionArrived && !isTraveling ? 1 : 0, 1);
+
+  // Sync Web Audio polyphony scene level smoothly
+  useEffect(() => {
+    soundFx.setScene(isTraveling ? 'riding' : 'playing');
+  }, [isTraveling]);
 
   // Initialize question on index change
   useEffect(() => {
@@ -128,6 +158,9 @@ export const BattleStage: React.FC<BattleStageProps> = ({
     setRevealOpen(false);
     setSelectedOptionId(null);
     setCombatAnim('idle');
+    setCommonsPhoto(null);
+    setPhotoErrored(false);
+    setRarityStat(null);
     setIsTraveling(false);
     setPanelVisible(true);
     setCaptionArrived(true);
@@ -140,6 +173,23 @@ export const BattleStage: React.FC<BattleStageProps> = ({
       setYearInputStr('');
     }
   }, [currentIndex, question]);
+
+  // Fetch attributed Wikimedia Commons landmark photo strictly after reveal (cached & non-blocking)
+  useEffect(() => {
+    if (!submittedResult) return;
+    const controller = new AbortController();
+    fetchLandmarkPhotoFromCommons(monarch.landmark.wikiEnTitle, controller.signal)
+      .then((photo) => {
+        if (!controller.signal.aborted) {
+          setCommonsPhoto(photo);
+          setPhotoErrored(false);
+        }
+      })
+      .catch(() => {
+        // Fallback smoothly to pixel landmark illustration
+      });
+    return () => controller.abort();
+  }, [submittedResult, monarch.landmark.wikiEnTitle]);
 
   // Countdown candle timer
   useEffect(() => {
@@ -166,7 +216,6 @@ export const BattleStage: React.FC<BattleStageProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentIndex, submittedResult, isTraveling]);
 
-  // Damped horizontal shake (6 oscillations over 350ms, ~8px amplitude) on wrong answer
   const triggerWrongShake = () => {
     if (reduced) {
       setReducedFlash(true);
@@ -190,20 +239,37 @@ export const BattleStage: React.FC<BattleStageProps> = ({
 
   const commitResult = (res: QuestionResult, nextCombo: number) => {
     setSubmittedResult(res);
-    // Open reveal accordion smoothly from 0fr -> 1fr on next frame
     window.requestAnimationFrame(() => setRevealOpen(true));
     setRunningScore((prev) => prev + res.pointsEarned);
     setCombo(nextCombo);
     setMaxCombo((prev) => Math.max(prev, nextCombo));
     setResults((prev) => [...prev, res]);
 
+    // Unlock monarch card & Georgia map landmark immediately upon meeting them
+    onEncounterMonarch(monarch.id);
+
     if (res.isCorrect) {
       setCombatAnim('hero_win');
+      soundFx.playCorrect();
       soundFx.playSlash();
     } else {
       setCombatAnim('enemy_hit');
+      soundFx.playWrong();
       soundFx.playHit();
       triggerWrongShake();
+    }
+
+    // Track per-question daily answer stats cleanly via Firestore transaction on today's Daily run
+    if (!isPractice && !isArchive) {
+      void recordAndFetchQuestionRarity({
+        dateKey,
+        questionId: question.id,
+        isCorrect: res.isCorrect,
+      }).then((stat) => {
+        if (stat) {
+          setRarityStat(stat);
+        }
+      });
     }
   };
 
@@ -273,6 +339,8 @@ export const BattleStage: React.FC<BattleStageProps> = ({
 
   const handleMcqPick = (optionId: string) => {
     if (submittedResult || question.type !== 'mcq' || !question.options) return;
+    onUnlockAudio();
+    soundFx.playPress();
     setSelectedOptionId(optionId);
 
     const evalRes = evaluateMcqAnswer({
@@ -303,6 +371,8 @@ export const BattleStage: React.FC<BattleStageProps> = ({
 
   const handleYearSubmit = () => {
     if (submittedResult || question.type !== 'year') return;
+    onUnlockAudio();
+    soundFx.playPress();
     const activeGuess = resolveActiveYearGuess();
     setGuessedYear(activeGuess);
 
@@ -333,15 +403,15 @@ export const BattleStage: React.FC<BattleStageProps> = ({
 
   const handleNext = () => {
     if (!submittedResult) return;
+    onUnlockAudio();
+    soundFx.playPress();
 
     if (isTraveling) {
-      // Tap to skip: fast-forward the SAME VelocitySpring preserving velocity
       setSkipSignal((s) => s + 1);
       return;
     }
 
     if (currentIndex + 1 < items.length) {
-      // Collapse reveal accordion first, then start continuous camera pan!
       setRevealOpen(false);
       setPanelVisible(false);
       setCaptionArrived(false);
@@ -426,17 +496,16 @@ export const BattleStage: React.FC<BattleStageProps> = ({
 
   const handleSliderOrStepperYear = (newYear: number) => {
     if (question.type !== 'year' || submittedResult) return;
+    onUnlockAudio();
     const clamped = Math.max(minYear, Math.min(maxYear, newYear));
     setGuessedYear(clamped);
     setYearInputStr(String(clamped));
   };
 
-  // Anti-spoiler scene caption masking while question is unanswered
   const hideYearCaption = !submittedResult && question.focus === 'year';
   const hideLandmarkCaption = !submittedResult && question.focus === 'landmark';
   const hideEnemyCaption = !submittedResult && question.focus === 'enemy';
 
-  // Era-specific physical artifact style & decorative Georgian drop-cap for manuscripts
   const artifactKind = getQuestionArtifactKind(monarch.startYear);
   const artifactClass =
     artifactKind === 'stone'
@@ -453,6 +522,9 @@ export const BattleStage: React.FC<BattleStageProps> = ({
   const panelOpacity = Math.max(0, Math.min(1, panelSpring));
   const captionOffsetY = reduced ? 0 : Math.round((1 - captionSpring) * 14);
   const captionOpacity = Math.max(0, Math.min(1, captionSpring));
+
+  const rarityFormatted = formatQuestionRarity(rarityStat);
+  const showCommonsImg = Boolean(commonsPhoto && !photoErrored);
 
   return (
     <div
@@ -475,14 +547,17 @@ export const BattleStage: React.FC<BattleStageProps> = ({
         parallaxMouseX={parallaxMouseX}
       />
 
-      {/* TOP UNBOXED HUD OVER SOFT DARK SKY GRADIENT (No pills, no dark boxes!) */}
-      <header className="relative z-10 hud-top-scrim w-full px-3 sm:px-6 pt-2 sm:pt-2.5 pb-2 sm:pb-3 flex flex-wrap items-start justify-between gap-2 sm:gap-4">
-        {/* Top-Left: Exit Arrow + Spring-Animated Arrival King/Landmark Caption */}
+      {/* TOP UNBOXED HUD OVER SOFT DARK SKY GRADIENT */}
+      <header className="relative z-40 hud-top-scrim w-full px-3 sm:px-6 pt-2 sm:pt-2.5 pb-2 sm:pb-3 flex flex-wrap items-start justify-between gap-2 sm:gap-4">
         <div className="flex items-start gap-2.5 min-w-0">
           <PixelTooltip content={ui.backToTitle}>
             <button
               type="button"
-              onClick={onExitToTitle}
+              onClick={() => {
+                onUnlockAudio();
+                soundFx.playPress();
+                onExitToTitle();
+              }}
               aria-label={ui.backToTitle}
               className="p-2 text-[#efe3c8] hover:text-[#f0be52] min-w-[38px] min-h-[38px] flex items-center justify-center cursor-pointer shrink-0 drop-shadow-[0_2px_0_#0c0916] transition-transform active:scale-[0.97]"
             >
@@ -512,13 +587,13 @@ export const BattleStage: React.FC<BattleStageProps> = ({
                 {!hideLandmarkCaption && monarch.landmark.isEraRepresentative
                   ? ` · ${ui.eraLandmarkBadge}`
                   : ''}
-                {isPractice ? ` · ${ui.practiceTag}` : ''}
+                {isArchive ? ` · ${ui.archiveTag} (${dateKey})` : isPractice ? ` · ${ui.practiceTag}` : ''}
               </div>
             </div>
           </PixelTooltip>
         </div>
 
-        {/* Top-Center: 7-Stop Pixel Crowns/Shields Row (current one lit, spring marker) */}
+        {/* Top-Center: 7-Stop Pixel Crowns/Shields Row */}
         <div
           className="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-center pt-1"
           aria-label="Traveler Progress"
@@ -558,7 +633,6 @@ export const BattleStage: React.FC<BattleStageProps> = ({
                 </PixelTooltip>
               );
             })}
-            {/* Spring progress indicator pixel bar gliding dead-center below the active 7 stops (slot 28px + gap 4px = 32px) */}
             <div
               aria-hidden="true"
               className="absolute -bottom-1.5 left-[6px] w-4 h-0.5 bg-[#f0be52]"
@@ -569,26 +643,30 @@ export const BattleStage: React.FC<BattleStageProps> = ({
           </div>
         </div>
 
-        {/* Top-Right: Unboxed Language, Sound, Streak Flame & Rolling Coin Score */}
-        <div className="order-2 sm:order-3 flex items-center gap-3 sm:gap-4 shrink-0 drop-shadow-[0_2px_0_#0c0916]">
+        {/* Top-Right: Language, Audio Mixer, Streak Flame & Rolling Score */}
+        <div className="order-2 sm:order-3 flex items-center gap-2.5 sm:gap-3.5 shrink-0 drop-shadow-[0_2px_0_#0c0916]">
           <button
             type="button"
-            onClick={() => onToggleLanguage(language === 'ka' ? 'en' : 'ka')}
+            onClick={() => {
+              onUnlockAudio();
+              soundFx.playPress();
+              onToggleLanguage(language === 'ka' ? 'en' : 'ka');
+            }}
             className="px-1.5 py-1 text-xs font-bold text-[#f0be52] hover:text-[#f8f1e2] min-h-[36px] cursor-pointer whitespace-nowrap transition-transform active:scale-[0.97]"
           >
             {language === 'ka' ? 'EN' : 'ქართ'}
           </button>
 
-          <PixelTooltip content={muted ? ui.soundOff : ui.soundOn}>
-            <button
-              type="button"
-              onClick={onToggleMute}
-              aria-label={muted ? ui.soundOff : ui.soundOn}
-              className="p-1.5 min-w-[36px] min-h-[36px] flex items-center justify-center cursor-pointer transition-transform active:scale-[0.97]"
-            >
-              <PixelSpeaker className="w-5 h-5" muted={muted} />
-            </button>
-          </PixelTooltip>
+          <AudioControls
+            language={language}
+            muted={muted}
+            musicVolume={musicVolume}
+            sfxVolume={sfxVolume}
+            onToggleMute={onToggleMute}
+            onChangeMusicVolume={onChangeMusicVolume}
+            onChangeSfxVolume={onChangeSfxVolume}
+            onUnlockAudio={onUnlockAudio}
+          />
 
           <PixelTooltip content={ui.streakTooltip}>
             <div className="flex items-center gap-1 text-xs sm:text-sm font-bold font-mono-num text-[#f0be52] min-h-[36px]">
@@ -614,11 +692,10 @@ export const BattleStage: React.FC<BattleStageProps> = ({
         </div>
       </header>
 
-      {/* UPPER SKY ARTIFACT ZONE (Stone Tablet / Illuminated Manuscript / Painted Banner) */}
+      {/* UPPER SKY ARTIFACT ZONE */}
       <main className="relative z-10 w-full max-w-4xl mx-auto px-4 sm:px-6 lg:pr-[176px] xl:pr-6 flex-1 flex flex-col justify-start pt-0 sm:pt-1 pointer-events-none">
         {!isTraveling ? (
           <div className="w-full flex items-start justify-center gap-3 sm:gap-4 pointer-events-auto">
-            {/* Era-Authentic Question Artifact (NO eyebrow label above it, shakes horizontally on error) */}
             <div
               className={`${artifactClass} px-5 sm:px-7 py-3 sm:py-4 max-w-2xl w-full ${
                 reducedFlash ? 'anim-reduced-flash' : ''
@@ -646,7 +723,7 @@ export const BattleStage: React.FC<BattleStageProps> = ({
                     >
                       {firstLetter}
                     </span>
-                    <span>{promptText.slice(1) ? firstLetter === promptText[0] ? restPrompt : promptText : promptText}</span>
+                    <span>{promptText.slice(1) ? (firstLetter === promptText[0] ? restPrompt : promptText) : promptText}</span>
                   </>
                 ) : (
                   promptText
@@ -677,7 +754,6 @@ export const BattleStage: React.FC<BattleStageProps> = ({
               </div>
             </div>
 
-            {/* Diegetic Burning Wax Candle Timer right beside the tablet/manuscript */}
             {!submittedResult && (
               <PixelTooltip content={ui.candleTooltip}>
                 <div
@@ -722,7 +798,7 @@ export const BattleStage: React.FC<BattleStageProps> = ({
         )}
       </main>
 
-      {/* LOWER FOREGROUND ZONE: Answer Choices / Year Input OR Smooth Ground-Rising Parchment Reveal */}
+      {/* LOWER FOREGROUND ZONE */}
       <section className="relative z-10 w-full max-w-4xl mx-auto px-3 sm:px-6 lg:pr-[176px] xl:pr-6 pb-4 sm:pb-6">
         {isTraveling ? null : !submittedResult ? (
           <div
@@ -745,6 +821,7 @@ export const BattleStage: React.FC<BattleStageProps> = ({
                     placeholder={ui.yearPlaceholder}
                     value={yearInputStr}
                     onChange={(e) => {
+                      onUnlockAudio();
                       const val = e.target.value;
                       setYearInputStr(val);
                       const n = Number(val);
@@ -777,7 +854,10 @@ export const BattleStage: React.FC<BattleStageProps> = ({
                         <button
                           key={delta}
                           type="button"
-                          onClick={() => handleSliderOrStepperYear(guessedYear + delta)}
+                          onClick={() => {
+                            soundFx.playPress();
+                            handleSliderOrStepperYear(guessedYear + delta);
+                          }}
                           className="px-btn bg-[#261e40] text-[#f8f1e2] px-2 py-1 text-xs font-bold font-mono-num min-w-[38px] min-h-[32px] flex items-center justify-center gap-0.5 cursor-pointer"
                         >
                           {delta < 0 ? (
@@ -823,7 +903,7 @@ export const BattleStage: React.FC<BattleStageProps> = ({
             )}
           </div>
         ) : (
-          /* Post-Answer Parchment Strip Growing Smoothly Up From Ground Line (0fr -> 1fr) */
+          /* Post-Answer Parchment Strip Growing Smoothly Up From Ground Line */
           <div
             className="reveal-accordion"
             data-open={revealOpen ? 'true' : 'false'}
@@ -831,7 +911,7 @@ export const BattleStage: React.FC<BattleStageProps> = ({
           >
             <div className="reveal-accordion-inner">
               <div className="px-parchment-strip reveal-content-fade p-4 sm:p-5 flex flex-col gap-3">
-                {/* Outcome headline with pixel check or cross (NO rounded pills!) */}
+                {/* Outcome headline with pixel check or cross */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#dfd3b8] pb-2.5">
                   <div className="flex items-center gap-2 font-extrabold text-sm sm:text-base">
                     {submittedResult.isCorrect ? (
@@ -894,11 +974,63 @@ export const BattleStage: React.FC<BattleStageProps> = ({
                     </div>
                   )}
 
-                {/* Concise summary + Continue button */}
+                {/* Landmark Photo (Wikimedia Commons w/ verified attribution, pixel fallback) + Fact + Rarity */}
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                  <p className="text-xs sm:text-sm text-[#231814] font-ka-serif leading-relaxed flex-1">
-                    {question.summary[language]}
-                  </p>
+                  <div className="flex items-start gap-3 flex-1 min-w-0">
+                    {/* Framed Landmark Thumbnail */}
+                    <div
+                      data-testid="reveal-landmark-frame"
+                      className="w-20 h-16 sm:w-24 sm:h-20 shrink-0 border-2 border-[#0c0916] bg-[#17112b] overflow-hidden"
+                    >
+                      {showCommonsImg && commonsPhoto ? (
+                        <img
+                          src={commonsPhoto.thumbUrl}
+                          alt={monarch.landmark.name[language]}
+                          loading="lazy"
+                          onError={() => setPhotoErrored(true)}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <LandmarkPreview
+                          type={monarch.landmark.type}
+                          palette={monarch.landmark.palette}
+                          className="w-full h-full block"
+                        />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1 flex flex-col gap-1">
+                      <p className="text-xs sm:text-sm text-[#231814] font-ka-serif leading-relaxed">
+                        {question.summary[language]}
+                      </p>
+
+                      {showCommonsImg && commonsPhoto && (
+                        <div
+                          data-testid="commons-photo-credit"
+                          className="text-[10px] text-[#3e3554] leading-tight truncate"
+                        >
+                          {ui.commonsCreditLabel} {commonsPhoto.author} · {commonsPhoto.licenseName} ·{' '}
+                          <a
+                            href={commonsPhoto.filePageUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline font-bold hover:text-[#8c1d32]"
+                          >
+                            Wikimedia Commons
+                          </a>
+                        </div>
+                      )}
+
+                      {rarityFormatted.visible && (
+                        <div
+                          data-testid="question-rarity-line"
+                          className="text-[11px] font-bold text-[#8c1d32] font-mono-num"
+                        >
+                          {ui.rarityPercentCorrect(rarityFormatted.percentCorrect)}
+                        </div>
+                      )}
+                    </div>
+                  </div>
 
                   <button
                     type="button"

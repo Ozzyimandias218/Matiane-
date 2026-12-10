@@ -21,3 +21,8 @@
 10. **Path ID Poisoning**: Document ID > 128 chars or containing invalid symbols -> DENIED (`isValidId`).
 11. **Second Rename Same Day**: Updating `/players/userA` when `existing().renamedDateKey == georgiaTodayKey()` -> DENIED.
 12. **Entry Deletion / Cross-User Profile Read**: Deleting any leaderboard entry or reading `/players/otherUid` -> DENIED.
+13. **Non-Member Room Read**: Non-member querying `/rooms/ABC123/members` -> DENIED.
+14. **Over-Capacity Room Join (>50)**: Incrementing `memberCount` past `50` -> DENIED.
+15. **Multi-Room Membership**: Joining a second room while `currentRoomCode` is set -> blocked by atomic profile binding.
+16. **Question Stat Overwrite**: Writing `attempts != existing().attempts + 1` or `attempts == 50` on create -> DENIED.
+

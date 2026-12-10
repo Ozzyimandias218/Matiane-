@@ -9,6 +9,26 @@ import type {
 
 export const GEORGIA_OFFSET_MS = 4 * 60 * 60 * 1000;
 export const DAILY_QUESTION_COUNT = 7;
+export const LAUNCH_DATE_KEY = '2026-12-01';
+
+export function getArchiveDateKeys(todayDateKey: string): string[] {
+  const [ly, lm, ld] = LAUNCH_DATE_KEY.split('-').map(Number);
+  const [ty, tm, td] = todayDateKey.split('-').map(Number);
+  if (!ly || !lm || !ld || !ty || !tm || !td) return [];
+  const startUtc = Date.UTC(ly, lm - 1, ld);
+  const endUtc = Date.UTC(ty, tm - 1, td);
+  if (endUtc < startUtc) return [];
+
+  const keys: string[] = [];
+  for (let ms = startUtc; ms <= endUtc; ms += 24 * 60 * 60 * 1000) {
+    const dt = new Date(ms);
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dt.getUTCDate()).padStart(2, '0');
+    keys.push(`${y}-${m}-${d}`);
+  }
+  return keys;
+}
 
 export interface GeorgiaDateInfo {
   dateKey: string;

@@ -138,13 +138,7 @@ export function evaluateYearAnswer(params: {
 }
 
 export function buildEmojiGrid(results: readonly QuestionResult[]): string {
-  return results
-    .map((r) => {
-      if (r.isPerfect) return '🟨';
-      if (r.isCorrect) return '🟩';
-      return '🟥';
-    })
-    .join('');
+  return results.map((r) => (r.isCorrect ? '🟩' : '🟥')).join('');
 }
 
 export function buildShareText(params: {
@@ -154,24 +148,26 @@ export function buildShareText(params: {
   streak: number;
   results: readonly QuestionResult[];
   language: Language;
+  shareUrl?: string;
 }): string {
-  const { dateKey, totalScore, correctCount, streak, results, language } = params;
+  const { dateKey, totalScore, correctCount, streak, results, language, shareUrl } = params;
   const grid = buildEmojiGrid(results);
   const formattedScore = totalScore.toLocaleString('en-US');
+  const linkLine = shareUrl ? `\n${shareUrl}` : '';
 
   if (language === 'ka') {
     return [
-      `საქართველოს ისტორია · ${dateKey}`,
+      `მატიანე · ${dateKey}`,
       `ქულა: ${formattedScore} · ${correctCount}/${results.length} · სერია: ${streak}`,
       grid,
-    ].join('\n');
+    ].join('\n') + linkLine;
   }
 
   return [
-    `Sakartvelo Time-Travel · ${dateKey}`,
+    `Chronicle · ${dateKey}`,
     `Score: ${formattedScore} · ${correctCount}/${results.length} · Streak: ${streak}`,
     grid,
-  ].join('\n');
+  ].join('\n') + linkLine;
 }
 
 export function getChronicleRank(

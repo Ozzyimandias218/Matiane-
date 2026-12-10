@@ -356,4 +356,77 @@ export const PixelEdit: React.FC<IconProps> = ({ className = 'w-3 h-3' }) => (
   </svg>
 );
 
+export const PixelCalendar: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 12 12" shapeRendering="crispEdges" className={className} aria-hidden="true">
+    <rect x="3" y="1" width="2" height="2" fill="#f0be52" />
+    <rect x="7" y="1" width="2" height="2" fill="#f0be52" />
+    <rect x="1" y="2" width="10" height="9" fill="#0c0916" />
+    <rect x="2" y="3" width="8" height="2" fill="#8c1d32" />
+    <rect x="2" y="5" width="8" height="5" fill="#efe3c8" />
+    <rect x="3" y="6" width="2" height="1" fill="#3e3554" />
+    <rect x="7" y="6" width="2" height="1" fill="#3e3554" />
+    <rect x="3" y="8" width="2" height="1" fill="#3b8558" />
+    <rect x="7" y="8" width="2" height="1" fill="#d4922a" />
+  </svg>
+);
+
+export const PixelCards: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 12 12" shapeRendering="crispEdges" className={className} aria-hidden="true">
+    <rect x="4" y="1" width="6" height="8" fill="#d4922a" />
+    <rect x="2" y="3" width="6" height="8" fill="#0c0916" />
+    <rect x="3" y="4" width="4" height="6" fill="#efe3c8" />
+    <rect x="4" y="5" width="2" height="2" fill="#8c1d32" />
+    <rect x="4" y="8" width="2" height="1" fill="#d4922a" />
+  </svg>
+);
+
+export const PixelMap: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 12 12" shapeRendering="crispEdges" className={className} aria-hidden="true">
+    <rect x="1" y="2" width="10" height="8" fill="#0c0916" />
+    <rect x="2" y="3" width="3" height="6" fill="#64c486" />
+    <rect x="5" y="4" width="2" height="5" fill="#d4922a" />
+    <rect x="7" y="3" width="3" height="6" fill="#efe3c8" />
+    <rect x="8" y="4" width="1" height="2" fill="#c42b48" />
+  </svg>
+);
+
+export const PixelShare: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 12 12" shapeRendering="crispEdges" className={className} aria-hidden="true">
+    <rect x="7" y="1" width="3" height="3" fill="currentColor" />
+    <rect x="2" y="5" width="3" height="3" fill="currentColor" />
+    <rect x="7" y="8" width="3" height="3" fill="currentColor" />
+    <rect x="5" y="4" width="2" height="1" fill="currentColor" />
+    <rect x="5" y="7" width="2" height="1" fill="currentColor" />
+  </svg>
+);
+
+export const PixelDownload: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 12 12" shapeRendering="crispEdges" className={className} aria-hidden="true">
+    <rect x="5" y="1" width="2" height="6" fill="currentColor" />
+    <rect x="3" y="5" width="2" height="2" fill="currentColor" />
+    <rect x="7" y="5" width="2" height="2" fill="currentColor" />
+    <rect x="2" y="9" width="8" height="2" fill="currentColor" />
+  </svg>
+);
+
+export const PixelUsers: React.FC<IconProps> = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg viewBox="0 0 12 12" shapeRendering="crispEdges" className={className} aria-hidden="true">
+    <rect x="3" y="2" width="2" height="2" fill="currentColor" />
+    <rect x="7" y="2" width="2" height="2" fill="currentColor" />
+    <rect x="2" y="5" width="4" height="4" fill="currentColor" />
+    <rect x="6" y="6" width="4" height="4" fill="currentColor" opacity="0.8" />
+  </svg>
+);
+
+export const PixelMusic: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 12 12" shapeRendering="crispEdges" className={className} aria-hidden="true">
+    <rect x="4" y="2" width="6" height="2" fill="#f0be52" />
+    <rect x="4" y="4" width="2" height="5" fill="#f0be52" />
+    <rect x="8" y="4" width="2" height="4" fill="#f0be52" />
+    <rect x="2" y="8" width="3" height="2" fill="#efe3c8" />
+    <rect x="6" y="7" width="3" height="2" fill="#efe3c8" />
+  </svg>
+);
+
+
 

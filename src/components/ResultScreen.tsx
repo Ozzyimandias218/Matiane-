@@ -5,29 +5,49 @@ import { formatCountdown } from '../game/daily';
 import { buildShareText, getChronicleRank } from '../game/scoring';
 import { useReducedMotion, useSpringValue } from '../game/springs';
 import { CachedMonarchWiki, DailyRecord, Language } from '../types/game';
+import { renderShareResultCardBlob } from '../utils/shareCardCanvas';
+import { soundFx } from '../utils/sound';
+import { AudioControls } from './AudioControls';
 import { BolnisiEmblem } from './PixelArt';
 import {
+  PixelCalendar,
+  PixelCards,
   PixelCheck,
   PixelCoin,
   PixelCrown,
+  PixelDownload,
   PixelFlame,
+  PixelMap,
   PixelReplay,
-  PixelScroll,
+  PixelShare,
   PixelShield,
 } from './PixelIcons';
 import { PixelTooltip } from './PixelTooltip';
 import { ScenicBackdrop } from './ScenicBackdrop';
 
+export type ResultRunMode = 'daily' | 'practice' | 'archive';
+
 interface ResultScreenProps {
   record: DailyRecord;
   wikiCache: Record<string, CachedMonarchWiki>;
-  isPractice: boolean;
+  runMode: ResultRunMode;
   dailyStreak: number;
   msUntilReset: number;
   language: Language;
+  muted: boolean;
+  musicVolume: number;
+  sfxVolume: number;
+  unlockedKingsCount: number;
   onToggleLanguage: (lang: Language) => void;
+  onToggleMute: () => void;
+  onChangeMusicVolume: (vol: number) => void;
+  onChangeSfxVolume: (vol: number) => void;
+  onUnlockAudio: () => void;
   onStartPractice: () => void;
   onBackToTitle: () => void;
+  onOpenArchive: () => void;
+  onOpenKingCards: () => void;
+  onOpenGeorgiaMap: () => void;
 }
 
 const RESULT_LANDMARK =
@@ -36,21 +56,34 @@ const RESULT_LANDMARK =
 export const ResultScreen: React.FC<ResultScreenProps> = ({
   record,
   wikiCache,
-  isPractice,
+  runMode,
   dailyStreak,
   msUntilReset,
   language,
+  muted,
+  musicVolume,
+  sfxVolume,
+  unlockedKingsCount,
   onToggleLanguage,
+  onToggleMute,
+  onChangeMusicVolume,
+  onChangeSfxVolume,
+  onUnlockAudio,
   onStartPractice,
   onBackToTitle,
+  onOpenArchive,
+  onOpenKingCards,
+  onOpenGeorgiaMap,
 }) => {
   const ui = getUi(language);
   const reduced = useReducedMotion();
-  const [copied, setCopied] = useState(false);
+  const [sharedStatus, setSharedStatus] = useState<'idle' | 'shared' | 'copied'>('idle');
+  const [sharingBusy, setSharingBusy] = useState(false);
   const [entered, setEntered] = useState(false);
 
   useEffect(() => {
     setEntered(true);
+    soundFx.setScene('results');
   }, []);
 
   const entranceSpring = useSpringValue(entered ? 1 : 0, 0);
@@ -59,20 +92,9 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
 
   const rankTitle = getChronicleRank(record.correctCount, record.totalScore, language);
 
-  const handleCopy = async () => {
-    const text = buildShareText({
-      dateKey: record.dateKey,
-      totalScore: record.totalScore,
-      correctCount: record.correctCount,
-      streak: dailyStreak,
-      results: record.results,
-      language,
-    });
-
+  const copyPlainText = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2200);
     } catch {
       const textarea = document.createElement('textarea');
       textarea.value = text;
@@ -82,10 +104,101 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
       textarea.select();
       document.execCommand('copy');
       document.body.removeChild(textarea);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2200);
+    }
+    setSharedStatus('copied');
+    window.setTimeout(() => setSharedStatus('idle'), 2400);
+  };
+
+  const handleShare = async () => {
+    if (sharingBusy) return;
+    onUnlockAudio();
+    soundFx.playPress();
+    setSharingBusy(true);
+
+    const shareUrl = typeof window !== 'undefined' ? window.location.origin : '';
+    const text = buildShareText({
+      dateKey: record.dateKey,
+      totalScore: record.totalScore,
+      correctCount: record.correctCount,
+      streak: dailyStreak,
+      results: record.results,
+      language,
+      shareUrl,
+    });
+    const title = language === 'ka' ? 'მატიანე' : 'Chronicle';
+
+    try {
+      const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+      if (nav && typeof nav.share === 'function') {
+        const blob = await renderShareResultCardBlob({
+          record,
+          language,
+          streak: dailyStreak,
+          isArchive: runMode === 'archive',
+        });
+
+        if (blob && typeof File === 'function') {
+          const cardFile = new File([blob], `chronicle-${record.dateKey}.png`, {
+            type: 'image/png',
+          });
+          if (typeof nav.canShare === 'function' && nav.canShare({ files: [cardFile] })) {
+            await nav.share({ title, text, files: [cardFile] });
+            setSharedStatus('shared');
+            window.setTimeout(() => setSharedStatus('idle'), 2400);
+            return;
+          }
+        }
+
+        await nav.share({ title, text, url: shareUrl || undefined });
+        setSharedStatus('shared');
+        window.setTimeout(() => setSharedStatus('idle'), 2400);
+        return;
+      }
+
+      await copyPlainText(text);
+    } catch (err) {
+      // Ignore intentional user cancel in native Web Share sheet; otherwise fallback to clipboard copy
+      const errName = (err as Error)?.name;
+      if (errName !== 'AbortError') {
+        await copyPlainText(text);
+      }
+    } finally {
+      setSharingBusy(false);
     }
   };
+
+  const handleDownloadCard = async () => {
+    if (sharingBusy) return;
+    onUnlockAudio();
+    soundFx.playPress();
+    setSharingBusy(true);
+    try {
+      const blob = await renderShareResultCardBlob({
+        record,
+        language,
+        streak: dailyStreak,
+        isArchive: runMode === 'archive',
+      });
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `chronicle-${record.dateKey}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } finally {
+      setSharingBusy(false);
+    }
+  };
+
+  const headerTag =
+    runMode === 'practice'
+      ? ui.practiceTag
+      : runMode === 'archive'
+        ? `${ui.archiveTag} · ${record.dateKey}`
+        : `${ui.dailyTag} · ${record.dateKey}`;
 
   return (
     <div className="min-h-screen relative bg-[#17112b] text-[#f8f1e2] overflow-x-hidden flex flex-col">
@@ -96,19 +209,36 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
       />
 
       {/* Unboxed top corner HUD */}
-      <header className="relative z-10 hud-top-scrim w-full px-4 sm:px-7 pt-3 pb-5 flex items-center justify-between gap-4">
+      <header className="relative z-40 hud-top-scrim w-full px-4 sm:px-7 pt-3 pb-5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2 text-xs sm:text-sm text-[#efe3c8] font-mono-num drop-shadow-[0_2px_0_#0c0916]">
           <PixelCrown className="w-4 h-4 shrink-0" state="lit" />
-          <span>{isPractice ? ui.practiceTag : `${ui.dailyTag} · ${record.dateKey}`}</span>
+          <span>{headerTag}</span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onToggleLanguage(language === 'ka' ? 'en' : 'ka')}
-          className="px-2 py-1 text-xs font-bold text-[#f0be52] hover:text-[#f8f1e2] min-h-[36px] cursor-pointer drop-shadow-[0_2px_0_#0c0916] transition-transform active:scale-[0.97]"
-        >
-          {language === 'ka' ? 'EN' : 'ქართ'}
-        </button>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              onUnlockAudio();
+              soundFx.playPress();
+              onToggleLanguage(language === 'ka' ? 'en' : 'ka');
+            }}
+            className="px-2 py-1 text-xs font-bold text-[#f0be52] hover:text-[#f8f1e2] min-h-[36px] cursor-pointer drop-shadow-[0_2px_0_#0c0916] transition-transform active:scale-[0.97]"
+          >
+            {language === 'ka' ? 'EN' : 'ქართ'}
+          </button>
+
+          <AudioControls
+            language={language}
+            muted={muted}
+            musicVolume={musicVolume}
+            sfxVolume={sfxVolume}
+            onToggleMute={onToggleMute}
+            onChangeMusicVolume={onChangeMusicVolume}
+            onChangeSfxVolume={onChangeSfxVolume}
+            onUnlockAudio={onUnlockAudio}
+          />
+        </div>
       </header>
 
       <div
@@ -126,7 +256,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
                   language === 'en' ? 'font-pixel tracking-wide' : 'font-ka-serif'
                 }`}
               >
-                {isPractice ? ui.practiceFinalTitle : ui.finalTitle}
+                {runMode === 'practice' ? ui.practiceFinalTitle : ui.finalTitle}
               </h1>
             </div>
           </div>
@@ -163,7 +293,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
             </div>
           </div>
 
-          {/* 7-Stop Hand-Drawn Pixel Shield Summary Grid (ZERO emojis on screen!) */}
+          {/* 7-Stop Hand-Drawn Pixel Shield Summary Grid + Share & Download PNG */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex flex-col gap-2">
               <div
@@ -197,14 +327,39 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="px-btn bg-[#8c1d32] text-[#f8f1e2] font-extrabold px-5 py-3 text-sm min-h-[46px] inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-            >
-              {copied ? <PixelCheck className="w-4 h-4" /> : <PixelScroll className="w-4 h-4" />}
-              <span>{copied ? ui.copied : ui.copyResult}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={sharingBusy}
+                data-testid="share-result-btn"
+                onClick={handleShare}
+                className="px-btn bg-[#8c1d32] text-[#f8f1e2] font-extrabold px-4 py-3 text-sm min-h-[46px] inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap disabled:opacity-60"
+              >
+                {sharedStatus !== 'idle' ? (
+                  <PixelCheck className="w-4 h-4" />
+                ) : (
+                  <PixelShare className="w-4 h-4" />
+                )}
+                <span>
+                  {sharedStatus === 'shared'
+                    ? ui.sharedOk
+                    : sharedStatus === 'copied'
+                      ? ui.copied
+                      : ui.shareResult}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={sharingBusy}
+                data-testid="download-card-btn"
+                onClick={handleDownloadCard}
+                className="px-btn bg-[#261e40] text-[#f0be52] font-bold px-4 py-3 text-xs sm:text-sm min-h-[46px] inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+              >
+                <PixelDownload className="w-4 h-4" />
+                <span>{ui.downloadCard}</span>
+              </button>
+            </div>
           </div>
         </section>
 
@@ -273,19 +428,63 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
           </div>
         </section>
 
-        {/* Bottom Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onBackToTitle}
-            className="px-btn bg-[#261e40] text-[#f8f1e2] font-semibold px-5 py-3 text-sm min-h-[46px] cursor-pointer"
-          >
-            {ui.backToTitle}
-          </button>
+        {/* Bottom Actions + Collection / Archive / Map Shortcuts */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playPress();
+                onBackToTitle();
+              }}
+              className="px-btn bg-[#261e40] text-[#f8f1e2] font-semibold px-4 py-3 text-sm min-h-[46px] cursor-pointer"
+            >
+              {ui.backToTitle}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playPress();
+                onOpenArchive();
+              }}
+              className="px-btn bg-[#261e40] text-[#efe3c8] font-bold px-3.5 py-3 text-xs min-h-[46px] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <PixelCalendar className="w-4 h-4" />
+              <span>{ui.archiveBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playPress();
+                onOpenKingCards();
+              }}
+              className="px-btn bg-[#261e40] text-[#efe3c8] font-bold px-3.5 py-3 text-xs min-h-[46px] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <PixelCards className="w-4 h-4" />
+              <span>{ui.kingCardsBtn(unlockedKingsCount, MONARCHS.length)}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playPress();
+                onOpenGeorgiaMap();
+              }}
+              className="px-btn bg-[#261e40] text-[#efe3c8] font-bold px-3.5 py-3 text-xs min-h-[46px] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <PixelMap className="w-4 h-4" />
+              <span>{ui.mapBtn}</span>
+            </button>
+          </div>
 
           <button
             type="button"
-            onClick={onStartPractice}
+            onClick={() => {
+              onUnlockAudio();
+              onStartPractice();
+            }}
             className="px-btn bg-[#8c1d32] text-[#f8f1e2] font-bold px-5 py-3 text-sm min-h-[46px] inline-flex items-center gap-2 cursor-pointer"
           >
             <PixelReplay className="w-4 h-4" />

@@ -198,3 +198,67 @@ export function buildOutsideTopRow(params: {
     entry: myEntry,
   };
 }
+
+export const MAX_ROOM_MEMBERS = 50;
+export const MIN_RARITY_ATTEMPTS = 20;
+export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function normalizeRoomCode(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+}
+
+export function isValidRoomCode(code: string): boolean {
+  return /^[A-Z0-9]{6}$/.test(code);
+}
+
+export function generateRoomCode(): string {
+  let out = '';
+  for (let i = 0; i < 6; i++) {
+    const idx = Math.floor(Math.random() * ROOM_CODE_ALPHABET.length);
+    out += ROOM_CODE_ALPHABET[idx];
+  }
+  return out;
+}
+
+export function extractRoomCodeFromSearch(search: string): string | null {
+  try {
+    const params = new URLSearchParams(search);
+    const raw = params.get('room');
+    if (!raw) return null;
+    const normalized = normalizeRoomCode(raw);
+    return isValidRoomCode(normalized) ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface QuestionRarityStat {
+  attempts: number;
+  correctCount: number;
+}
+
+export interface FormattedRarity {
+  visible: boolean;
+  percentCorrect: number;
+  attempts: number;
+}
+
+export function formatQuestionRarity(
+  stat: QuestionRarityStat | null | undefined
+): FormattedRarity {
+  if (!stat || !Number.isFinite(stat.attempts) || stat.attempts < MIN_RARITY_ATTEMPTS) {
+    return {
+      visible: false,
+      percentCorrect: 0,
+      attempts: stat?.attempts ?? 0,
+    };
+  }
+  const safeAttempts = Math.max(1, Math.round(stat.attempts));
+  const safeCorrect = Math.max(0, Math.min(safeAttempts, Math.round(stat.correctCount)));
+  return {
+    visible: true,
+    percentCorrect: Math.round((safeCorrect / safeAttempts) * 100),
+    attempts: safeAttempts,
+  };
+}
+

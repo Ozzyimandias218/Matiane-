@@ -26,29 +26,118 @@
     },
     "PlayerProfile": {
       "title": "PlayerProfile",
-      "description": "Player nickname settings and once-per-day rename tracking bound to Anonymous Auth UID.",
+      "description": "Player nickname, once-per-day rename lock, active friend room code, and collected monarch cards.",
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
-          "description": "Current display name (3 to 16 chars: Georgian, Latin, digits, simple punctuation).",
+          "description": "Current display name (3 to 16 chars).",
           "minLength": 3,
           "maxLength": 16,
-          "pattern": "^[\\u10A0-\\u10FFa-zA-Z0-9 ._\\-'’]+$"
+          "pattern": "^[\\u10A0-\\u10FFa-zA-Z0-9 ._\\-'\\u2019]+$"
         },
         "renamedDateKey": {
           "type": "string",
-          "description": "Last Georgia-time date (YYYY-MM-DD) when the player renamed their display name (or initial empty marker).",
+          "description": "Last Georgia-time date (YYYY-MM-DD) when the player renamed their display name.",
           "maxLength": 10,
           "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "currentRoomCode": {
+          "type": "string",
+          "description": "Active 6-character Friends Room code or empty string when not in a room.",
+          "maxLength": 6,
+          "pattern": "^([A-Z0-9]{6})?$"
+        },
+        "unlockedKingIds": {
+          "type": "array",
+          "description": "Bounded list of encountered Georgian monarch IDs (max 100).",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
         },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp of last nickname creation or daily rename."
+          "description": "Server timestamp of last profile update."
         }
       },
       "required": ["name", "renamedDateKey", "updatedAt"]
+    },
+    "FriendRoom": {
+      "title": "FriendRoom",
+      "description": "Private 6-character Friends leaderboard room capped at 50 members.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "memberCount": {
+          "type": "integer",
+          "description": "Current member count (1..50)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "ownerId", "memberCount", "createdAt"]
+    },
+    "RoomMemberEntry": {
+      "title": "RoomMemberEntry",
+      "description": "A member row in a private Friends room holding today's score under today's Georgia date.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 16,
+          "pattern": "^[\\u10A0-\\u10FFa-zA-Z0-9 ._\\-'\\u2019]+$"
+        },
+        "score": {
+          "type": "integer",
+          "description": "Today's score (0..13000)."
+        },
+        "scoreDateKey": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "score", "scoreDateKey", "finishedAt", "joinedAt"]
+    },
+    "QuestionDailyStat": {
+      "title": "QuestionDailyStat",
+      "description": "Daily aggregate answer counter per question for rarity percentage (>=20 responses).",
+      "type": "object",
+      "properties": {
+        "attempts": {
+          "type": "integer"
+        },
+        "correctCount": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["attempts", "correctCount", "updatedAt"]
     }
   },
   "firestore": {
@@ -56,13 +145,31 @@
       "schema": {
         "$ref": "#/entities/LeaderboardEntry"
       },
-      "description": "Daily top players ordered by score descending, then finishedAt ascending."
+      "description": "Daily World top players ordered by score descending, then finishedAt ascending."
     },
     "/players/{userId}": {
       "schema": {
         "$ref": "#/entities/PlayerProfile"
       },
-      "description": "Private-write player nickname and once-per-day rename state keyed by Auth UID."
+      "description": "Private owner-only nickname, daily rename lock, active room code, and collected monarch cards."
+    },
+    "/rooms/{roomCode}": {
+      "schema": {
+        "$ref": "#/entities/FriendRoom"
+      },
+      "description": "Private Friends room metadata tracking memberCount (max 50)."
+    },
+    "/rooms/{roomCode}/members/{userId}": {
+      "schema": {
+        "$ref": "#/entities/RoomMemberEntry"
+      },
+      "description": "Room-member-only readable rows with owner-only score updates under today's Georgia date."
+    },
+    "/questionStats/{dateKey}/questions/{questionId}": {
+      "schema": {
+        "$ref": "#/entities/QuestionDailyStat"
+      },
+      "description": "Transactional daily question attempts and correctCount for post-answer rarity display."
     }
   }
 }

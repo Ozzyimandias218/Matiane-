@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@gradio/client';
 
@@ -563,7 +564,13 @@ export async function synthesizeGeorgianQuote(params: {
   ).trim();
   const hfToken = (params.hfToken ?? process.env.HF_TOKEN ?? '').trim() || undefined;
   const voice = params.voice ?? DEFAULT_VOICE_DESIGN;
-  const cacheDir = params.cacheDir || path.resolve(process.cwd(), '.cache', 'tts');
+  const isServerless = Boolean(
+    process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
+  );
+  const defaultCacheDir = isServerless
+    ? path.join(os.tmpdir(), 'sakartvelo-tts-cache')
+    : path.resolve(process.cwd(), '.cache', 'tts');
+  const cacheDir = params.cacheDir || defaultCacheDir;
   const cacheHash = computeTtsCacheHash(cleanText, voice, spaceId);
 
   const { audioPath, metaPath } = getCacheFilePaths(cacheDir, cacheHash);
@@ -630,22 +637,26 @@ export async function synthesizeGeorgianQuote(params: {
       result = { ...fb, provider: 'fallback' };
     }
 
-    await fs.mkdir(path.resolve(cacheDir), { recursive: true });
-    const meta: CacheMetaRecord = {
-      hash: cacheHash,
-      dateKey: params.dateKey,
-      provider: result.provider,
-      modelId: result.modelId,
-      contentType: result.contentType,
-      createdAt: new Date().toISOString(),
-    };
-    await Promise.all([
-      fs.writeFile(audioPath, result.audio),
-      fs.writeFile(metaPath, JSON.stringify(meta)),
-    ]);
+    try {
+      await fs.mkdir(path.resolve(cacheDir), { recursive: true });
+      const meta: CacheMetaRecord = {
+        hash: cacheHash,
+        dateKey: params.dateKey,
+        provider: result.provider,
+        modelId: result.modelId,
+        contentType: result.contentType,
+        createdAt: new Date().toISOString(),
+      };
+      await Promise.all([
+        fs.writeFile(audioPath, result.audio),
+        fs.writeFile(metaPath, JSON.stringify(meta)),
+      ]);
 
-    // Prune older server disk caches quietly (keep last 2 Georgia dates)
-    void pruneServerTtsCache(cacheDir, params.dateKey).catch(() => {});
+      // Prune older server disk caches quietly (keep last 2 Georgia dates)
+      void pruneServerTtsCache(cacheDir, params.dateKey).catch(() => {});
+    } catch (cacheErr) {
+      console.warn('[TTS] Disk cache write skipped:', (cacheErr as Error)?.message ?? cacheErr);
+    }
 
     return {
       audio: result.audio,
